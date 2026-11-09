@@ -22,4 +22,7 @@ Telegram inline bot, an x.com userscript and public asset links at
 `nookle-tagger` claims pending items one at a time and tags them with the
 llama-server VLM (`/v1/chat/completions`, model `vlm`). Env: `NOOKLE_API` (base
 URL), `NOOKLE_KEY` (rw key), `VLM_URL` (e.g. `http://vlm:8080` in the
-moss-image network), `POLL_SECS` (idle wait, default 30).
+moss-image network), `POLL_SECS` (idle wait, default 30). MuskyImageBot wins the
+GPU: no claiming while one of the models in `YIELD_TO` (comma-separated) is loaded, or
+while ComfyUI at `COMFY_URL` renders or rendered within `COMFY_IDLE_SECS` (default 600,
+when Musky has it unload its models).

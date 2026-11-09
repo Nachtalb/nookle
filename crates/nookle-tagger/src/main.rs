@@ -50,7 +50,9 @@ struct Worker {
     model: String,
     /// Models (of other apps) that must not be loaded when we start: they win the GPU.
     yield_to: Vec<String>,
-    moss: Option<String>,
+    /// MuskyImageBot's ComfyUI: busy while it renders and while it still holds the models.
+    comfy: Option<String>,
+    comfy_idle: Duration,
     mapper: String,
 }
 
@@ -90,10 +92,15 @@ async fn main() -> anyhow::Result<()> {
             .filter(|m| !m.is_empty())
             .map(String::from)
             .collect(),
-        moss: std::env::var("MOSS_URL")
+        comfy: std::env::var("COMFY_URL")
             .ok()
             .filter(|u| !u.is_empty())
             .map(|u| u.trim_end_matches('/').to_string()),
+        // Musky has ComfyUI drop its models after this long without a render.
+        comfy_idle: Duration::from_secs(match std::env::var("COMFY_IDLE_SECS") {
+            Ok(v) => v.parse().context("COMFY_IDLE_SECS")?,
+            Err(_) => 600,
+        }),
         mapper: mapper_prompt(),
     };
     loop {
@@ -165,11 +172,11 @@ impl Worker {
 
     /// What else uses the GPU right now (MuskyImageBot's models win), if anything.
     async fn gpu_busy(&self) -> Option<String> {
-        if let Some(moss) = &self.moss {
+        if let Some(comfy) = &self.comfy {
             let v: Option<serde_json::Value> = async {
                 let r = self
                     .http
-                    .get(format!("{moss}/healthz"))
+                    .get(format!("{comfy}/api/jobs?limit=1"))
                     .timeout(Duration::from_secs(5))
                     .send()
                     .await
@@ -177,8 +184,12 @@ impl Worker {
                 r.json().await.ok()
             }
             .await;
-            if v.is_some_and(|v| v["loaded"] == true) {
-                return Some("MOSS".into());
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as f64;
+            if v.is_some_and(|v| comfy_busy(&v["jobs"][0], now_ms, self.comfy_idle)) {
+                return Some("ComfyUI".into());
             }
         }
         if self.yield_to.is_empty() {
@@ -400,9 +411,36 @@ fn normalise(tags: Vec<String>) -> Vec<String> {
     out
 }
 
+/// Whether ComfyUI's newest job (from `/api/jobs`) means it is rendering, or rendered recently
+/// enough that its models are still loaded.
+fn comfy_busy(newest: &serde_json::Value, now_ms: f64, idle: Duration) -> bool {
+    if matches!(newest["status"].as_str(), Some("pending" | "in_progress")) {
+        return true;
+    }
+    let last = newest["execution_end_time"]
+        .as_f64()
+        .or(newest["create_time"].as_f64());
+    last.is_some_and(|t| now_ms - t < idle.as_millis() as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comfy_is_busy_while_rendering_and_while_models_stay_loaded() {
+        let idle = Duration::from_secs(600);
+        let now = 1_000_000_000.0;
+        let job = |status: &str, end: f64| serde_json::json!({"status": status, "execution_end_time": end});
+        assert!(comfy_busy(&job("in_progress", 0.0), now, idle));
+        assert!(comfy_busy(&job("pending", 0.0), now, idle));
+        assert!(comfy_busy(&job("completed", now - 60_000.0), now, idle));
+        assert!(!comfy_busy(&job("completed", now - 700_000.0), now, idle));
+        assert!(
+            !comfy_busy(&serde_json::Value::Null, now, idle),
+            "no jobs yet"
+        );
+    }
 
     #[test]
     fn normalises_tags() {
