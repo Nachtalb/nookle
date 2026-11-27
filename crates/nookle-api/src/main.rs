@@ -56,7 +56,8 @@ pub fn router(app: Arc<App>) -> Router {
             axum::routing::delete(routes::aliases_delete),
         )
         .route("/tags", get(routes::tags))
-        .route("/{*rest}", axum::routing::options(routes::cors_preflight))
+        // a layer, because a route's own 405 wins over a wildcard OPTIONS route
+        .layer(axum::middleware::from_fn(routes::cors_preflight))
         .layer(SetResponseHeaderLayer::overriding(
             axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
             HeaderValue::from_static("*"),
