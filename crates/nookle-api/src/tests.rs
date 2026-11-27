@@ -450,3 +450,31 @@ async fn full_flow() {
     assert!(items["guessed1"].item.reviewed_at.is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn preflight_on_existing_routes() {
+    let (app, dir) = app();
+    for uri in ["/api/items?limit=1", "/api/items/x/hit"] {
+        let req = Request::builder()
+            .method("OPTIONS")
+            .uri(uri)
+            .header("origin", "https://lounge.test")
+            .header("access-control-request-method", "GET")
+            .header("access-control-request-headers", "authorization");
+        let resp = crate::router(app.clone())
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT, "{uri}");
+        let h = resp.headers();
+        assert_eq!(h["access-control-allow-origin"], "*", "{uri}");
+        assert!(
+            h["access-control-allow-headers"]
+                .to_str()
+                .unwrap()
+                .contains("Authorization"),
+            "{uri}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
