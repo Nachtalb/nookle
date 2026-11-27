@@ -756,7 +756,9 @@ let pending = [], added = false;
 
 function addFiles(files) {
   if (!canWrite()) return;
+  const key = (f) => `${f.name}|${f.size}|${f.type}`;
   for (const f of files) {
+    if (pending.some((j) => key(j.file) === key(f))) { toast(`${f.name || 'pasted'} is already in the queue`); continue; }
     // Fixed two-line rows (thumb | name over state | actions) so they keep their height as the
     // state changes.
     const thumb = el('span', { className: 'q-thumb' });
