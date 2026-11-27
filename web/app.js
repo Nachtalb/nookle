@@ -768,7 +768,7 @@ function addFiles(files) {
     pending.push({ file: f, li });
     $('#up-queue').append(li);
   }
-  $('#up-go').disabled = !pending.length;
+  syncGo();
   if (!$('#upload').open) openView('add');
 }
 
@@ -787,10 +787,18 @@ document.addEventListener('paste', (e) => {
 // Uploads run in the background, two at a time: closing the dialog doesn't stop them, and
 // conversion and tagging start on the server as each file lands. Finished uploads show up in
 // the gallery as busy cards right away.
+const syncGo = () => { $('#up-go').disabled = !pending.length && !$('#up-url').value.trim(); };
+$('#up-url').oninput = syncGo;
+$('#up-url').onkeydown = (e) => { if (e.key === 'Enter') $('#up-go').click(); };
+
+// One button adds everything: the queued files and the URL to import.
 $('#up-go').onclick = async () => {
-  const jobs = pending;
+  const jobs = pending, url = $('#up-url').value.trim();
   pending = [];
-  $('#up-go').disabled = true;
+  $('#up-url').value = '';
+  syncGo();
+  if (url) runImport(url, undefined, false);
+  if (!jobs.length) return;
   const source = $('#up-source').value.trim(), tags = upTags.tags().join(',');
   const next = async () => {
     for (let j; (j = jobs.shift());) await upload(j, source, tags, false);
@@ -867,12 +875,6 @@ function showDup(li, d, force) {
   }
   setState(li, `${d.match} duplicate${d.match === 'near' ? ` (distance ${d.distance})` : ''} of `, 'warn', ...extra);
 }
-
-$('#import-form').onsubmit = async (e) => {
-  e.preventDefault();
-  await runImport(e.target.url.value.trim(), undefined, false);
-  e.target.reset();
-};
 
 async function runImport(url, media, force) {
   const tags = upTags.tags();

@@ -111,6 +111,7 @@ dialog::backdrop { background: #000c; }
 .media { display: grid; place-items: center; background: #000; border-radius: 8px; min-height: 6em; }
 .media img, .media video { max-width: 100%; max-height: 65dvh; display: block; }
 .actions { display: flex; flex-wrap: wrap; gap: .5em; margin: .8em 0; }
+#upload .actions { justify-content: flex-end; }
 .text { white-space: pre-wrap; background: var(--panel); padding: .5em .7em; border-radius: 8px; border: 1px solid transparent; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: .3em 1em; margin: .8em 0; }
 dt { color: var(--muted); }
