@@ -765,7 +765,11 @@ function addFiles(files) {
     const li = el('li', { className: 'q-row' }, thumb,
       el('span', { className: 'q-main' }, el('span', { className: 'name', textContent: f.name || 'pasted' }), el('span', { className: 'state muted', textContent: 'queued' })),
       el('span', { className: 'q-extra' }));
-    pending.push({ file: f, li });
+    const job = { file: f, li };
+    const rm = el('button', { type: 'button', textContent: '✕', title: 'Remove', ariaLabel: 'Remove' });
+    rm.onclick = () => { pending = pending.filter((j) => j !== job); li.remove(); syncGo(); };
+    li.querySelector('.q-extra').append(rm);
+    pending.push(job);
     $('#up-queue').append(li);
   }
   syncGo();
@@ -799,6 +803,7 @@ $('#up-go').onclick = async () => {
   syncGo();
   if (url) runImport(url, undefined, false);
   if (!jobs.length) return;
+  for (const j of jobs) j.li.querySelector('.q-extra').replaceChildren();
   const source = $('#up-source').value.trim(), tags = upTags.tags().join(',');
   const next = async () => {
     for (let j; (j = jobs.shift());) await upload(j, source, tags, false);
