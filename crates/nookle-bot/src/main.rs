@@ -186,7 +186,7 @@ async fn start(bot: Bot, msg: Message, me: Me) -> ResponseResult<()> {
         "Send me a photo, GIF, video, sticker or file to add it to Nookle. \
          #words in the caption become tags, links become sources.\n\n\
          Reply to a confirmation with tags (😏 smug -wrong) to edit them.\n\n\
-         Send a link (x.com posts too) to import its media.\n\n\
+         Send a link (x.com posts, Tenor or Giphy pages too) to import its media.\n\n\
          Search in any chat: @{} cat",
         me.username()
     );
