@@ -157,7 +157,12 @@ move the files. `POST /api/items/import`:
 - `media`: 1-based indexes into the post's media, omitted = all.
 - x.com / twitter.com / fxtwitter / vxtwitter post URLs are resolved via
   api.fxtwitter.com. The post URL becomes the source.
-- Any other `http(s)` URL is fetched directly and must be an image or video.
+- Any other `http(s)` URL that serves an image or video is imported as is.
+- An HTML page (decided by its `Content-Type`, e.g. a Tenor, Giphy, Imgur or
+  Redgifs link) is resolved via its Open Graph / Twitter meta tags: the first
+  `og:video` (`secure_url`, `url`) or `twitter:player:stream` that is a video
+  file, else `og:image` / `twitter:image`. The page URL becomes the source.
+  Only the first 1 MiB of the page is read.
 
 ```json
 {"results": [
@@ -166,9 +171,10 @@ move the files. `POST /api/items/import`:
 ]}
 ```
 
-`422 unsupported_url` for anything else and for URLs that resolve to private
-addresses; `413 too_large` when a file exceeds the upload limit; `502 upstream`
-when fxtwitter or the download fails.
+`422 unsupported_url` for anything else, for pages without such a tag and for
+URLs (page or media) that resolve to private addresses; `413 too_large` when a
+file exceeds the upload limit; `502 upstream` when fxtwitter, the page or the
+download fails.
 
 ### Edit
 
