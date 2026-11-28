@@ -1,4 +1,5 @@
-//! Resolves third-party URLs (x.com via fxtwitter, direct links) and downloads their media safely.
+//! Resolves third-party URLs (x.com via fxtwitter, pages via their meta tags, direct links) and
+//! downloads their media safely.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
@@ -14,6 +15,11 @@ mod tests;
 
 const MAX_REDIRECTS: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(60);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_PAGE: usize = 1 << 20;
+// Giphy only renders its meta tags for link-preview bots it knows.
+const PAGE_UA: &str =
+    "Mozilla/5.0 (compatible; nookle; +https://github.com/Nachtalb/nookle) facebookexternalhit/1.1";
 const X_HOSTS: &[&str] = &[
     "x.com",
     "twitter.com",
@@ -104,10 +110,10 @@ impl Fetcher {
                 _ => Err(Error::Unsupported(format!("not a post url: {url}"))),
             };
         }
-        let site = if bare == "t.me" {
-            Site::Telegram
+        let (site, media) = if bare == "t.me" {
+            (Site::Telegram, None)
         } else {
-            Site::Web
+            (Site::Web, self.page_media(url).await?)
         };
         Ok(Resolved {
             source: Source {
@@ -116,10 +122,51 @@ impl Fetcher {
                 author: None,
             },
             media: vec![RemoteMedia {
-                url: url.into(),
+                url: media.unwrap_or_else(|| url.into()),
                 kind: None,
             }],
         })
+    }
+
+    /// The media an HTML page's meta tags point to; `None` when `url` is not a page.
+    async fn page_media(&self, url: &str) -> Result<Option<String>> {
+        let page = tokio::time::timeout(PAGE_TIMEOUT, async {
+            let mut resp = self.get(url, PAGE_UA).await?;
+            if !resp.status().is_success() {
+                return Err(Error::Upstream(format!("{url}: HTTP {}", resp.status())));
+            }
+            let html = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|t| t.trim().to_ascii_lowercase())
+                .is_some_and(|t| t.starts_with("text/html") || t.starts_with("application/xhtml"));
+            if !html {
+                return Ok(None);
+            }
+            let base = resp.url().clone();
+            let mut body = Vec::new();
+            while body.len() < MAX_PAGE {
+                match resp
+                    .chunk()
+                    .await
+                    .map_err(|e| Error::Upstream(format!("{url}: {e}")))?
+                {
+                    Some(c) => body.extend_from_slice(&c),
+                    None => break,
+                }
+            }
+            body.truncate(MAX_PAGE);
+            Ok(Some((base, body)))
+        })
+        .await
+        .map_err(|_| Error::Upstream(format!("{url}: timeout")))??;
+        let Some((base, body)) = page else {
+            return Ok(None);
+        };
+        meta_media(&String::from_utf8_lossy(&body), &base)
+            .map(Some)
+            .ok_or_else(|| Error::Unsupported(format!("no image or video found on page: {url}")))
     }
 
     async fn resolve_x(&self, user: &str, id: &str) -> Result<Resolved> {
@@ -128,7 +175,7 @@ impl Fetcher {
             self.cfg.fxtwitter_base.trim_end_matches('/')
         );
         let body = tokio::time::timeout(TIMEOUT, async {
-            let resp = self.get(&api).await?;
+            let resp = self.get(&api, &self.cfg.user_agent).await?;
             resp.bytes()
                 .await
                 .map_err(|e| Error::Upstream(format!("fxtwitter: {e}")))
@@ -181,7 +228,7 @@ impl Fetcher {
     }
 
     async fn stream_to(&self, url: &str, dest: &Path, max_bytes: u64) -> Result<u64> {
-        let mut resp = self.get(url).await?;
+        let mut resp = self.get(url, &self.cfg.user_agent).await?;
         if !resp.status().is_success() {
             return Err(Error::Upstream(format!("{url}: HTTP {}", resp.status())));
         }
@@ -206,12 +253,12 @@ impl Fetcher {
     }
 
     /// GET with manual redirects; every hop's host is resolved, checked and pinned.
-    async fn get(&self, url: &str) -> Result<Response> {
+    async fn get(&self, url: &str, user_agent: &str) -> Result<Response> {
         let mut url = parse(url)?;
         for _ in 0..=MAX_REDIRECTS {
             let mut builder = reqwest::Client::builder()
                 .redirect(Policy::none())
-                .user_agent(&self.cfg.user_agent)
+                .user_agent(user_agent)
                 .connect_timeout(Duration::from_secs(10));
             match url.host() {
                 Some(Host::Ipv4(ip)) => self.check(ip.into())?,
@@ -271,6 +318,100 @@ fn parse(url: &str) -> Result<Url> {
         return Err(Error::Unsupported(url.into()));
     }
     Ok(u)
+}
+
+/// Best media candidate from Open Graph / Twitter meta tags: a video (sharper and smaller than
+/// the GIF next to it, and still a gif-like item when silent and short), else the image.
+fn meta_media(html: &str, base: &Url) -> Option<String> {
+    let tags = meta_tags(html);
+    let get = |key: &str| tags.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+    // og:video may be an embed player page, and Giphy's twitter:player:stream is one.
+    let video = get("og:video:type").is_none_or(|t| t.starts_with("video/"));
+    let stream = get("twitter:player:stream:content_type").is_some_and(|t| t.starts_with("video/"));
+    [
+        ("og:video:secure_url", video),
+        ("og:video:url", video),
+        ("og:video", video),
+        ("twitter:player:stream", stream),
+        ("og:image:secure_url", true),
+        ("og:image", true),
+        ("twitter:image", true),
+        ("twitter:image:src", true),
+    ]
+    .into_iter()
+    .filter(|(_, ok)| *ok)
+    .filter_map(|(key, _)| base.join(get(key)?.trim()).ok())
+    .find(|u| matches!(u.scheme(), "http" | "https"))
+    .map(String::from)
+}
+
+/// `(property or name, content)` of every `<meta>` tag, keys lowercased.
+fn meta_tags(html: &str) -> Vec<(String, String)> {
+    // ASCII lowercasing keeps byte offsets, so positions found in `lower` index `html`.
+    let lower = html.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(i) = lower[pos..].find("<meta") {
+        let start = pos + i + 5;
+        let end = lower[start..].find('>').map_or(lower.len(), |j| start + j);
+        let (mut key, mut content) = (None, None);
+        for (name, value) in attrs(&html[start..end]) {
+            match name.to_ascii_lowercase().as_str() {
+                "property" | "name" => key = Some(value.to_ascii_lowercase()),
+                "content" => content = Some(unescape(value)),
+                _ => {}
+            }
+        }
+        if let (Some(k), Some(c)) = (key, content) {
+            out.push((k, c));
+        }
+        pos = end;
+    }
+    out
+}
+
+fn attrs(mut s: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    loop {
+        s = s.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        if s.is_empty() {
+            return out;
+        }
+        let n = s
+            .find(|c: char| c.is_ascii_whitespace() || c == '=')
+            .unwrap_or(s.len());
+        let name = &s[..n];
+        s = s[n..].trim_start();
+        let Some(rest) = s.strip_prefix('=') else {
+            out.push((name, ""));
+            continue;
+        };
+        s = rest.trim_start();
+        let value = match s.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let v = &s[1..];
+                let e = v.find(q).unwrap_or(v.len());
+                s = v.get(e + 1..).unwrap_or("");
+                &v[..e]
+            }
+            _ => {
+                let e = s.find(|c: char| c.is_ascii_whitespace()).unwrap_or(s.len());
+                let v = &s[..e];
+                s = &s[e..];
+                v
+            }
+        };
+        out.push((name, value));
+    }
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&#x2F;", "/")
+        .replace("&#47;", "/")
+        .replace("&amp;", "&")
 }
 
 pub fn is_public(ip: IpAddr) -> bool {
