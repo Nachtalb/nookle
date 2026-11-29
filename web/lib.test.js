@@ -32,6 +32,12 @@ test('rankSuggestions', () => {
   assert.equal(rankSuggestions('s', [], emoji, 2).length, 2);
 });
 
+test('rankSuggestions leaves out what the item already has', () => {
+  const emoji = [{ name: 'smiley', char: '😃' }, { name: 'smirk', char: '😏' }];
+  const tags = [{ tag: 'smug', count: 3 }, { tag: 'smile', count: 1 }];
+  assert.deepEqual(rankSuggestions('sm', tags, emoji, 8, ['smug', '😏']).map((o) => o.value), ['smile', '😃']);
+});
+
 test('splitEmoji', () => {
   assert.deepEqual(splitEmoji('cat 😏'), { emoji: ['😏'], rest: 'cat ' });
   assert.deepEqual(splitEmoji('👨‍👩‍👧🇺🇸👍🏽'), { emoji: ['👨‍👩‍👧', '🇺🇸', '👍🏽'], rest: '' });
