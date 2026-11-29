@@ -44,12 +44,13 @@ export function fmtDate(iso) {
 /**
  * Autocomplete entries for a tag being typed: up to limit-3 known tags (by use), then emoji whose short
  * name starts with, then contains, the text (`:smi` or `smi` -> 😏 smirk). `value` is what gets added.
+ * Anything in `have` (the item's current tags) is left out.
  */
-export function rankSuggestions(input, tags, emoji, limit = 8) {
+export function rankSuggestions(input, tags, emoji, limit = 8, have = []) {
   const q = input.trim().toLowerCase().replace(/^:/, '').replace(/:$/, '');
   if (!q) return [];
-  const out = tags.slice(0, Math.max(1, limit - 3)).map((t) => ({ value: t.tag, label: t.tag, hint: String(t.count) }));
-  const seen = new Set(out.map((o) => o.value));
+  const out = tags.filter((t) => !have.includes(t.tag)).slice(0, Math.max(1, limit - 3)).map((t) => ({ value: t.tag, label: t.tag, hint: String(t.count) }));
+  const seen = new Set([...have, ...out.map((o) => o.value)]);
   const starts = [], within = [];
   for (const e of emoji) {
     const words = e.name.replace(/_/g, ' ');

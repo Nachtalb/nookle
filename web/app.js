@@ -459,7 +459,7 @@ function tagEditor(initial, { onClick, onChange, onRemove, hits = [] }) {
       if (mine !== seq) return;
       const words = await emojiWords(api);
       if (mine !== seq) return;
-      show(rankSuggestions(q, r.tags.filter((t) => !tags.includes(t.tag)), [...emojiNames, ...words]));
+      show(rankSuggestions(q, r.tags, [...emojiNames, ...words], 8, tags));
     }, 120);
   };
   const remove = (t) => { set(tags.filter((y) => y !== t)); onRemove?.(t); };
